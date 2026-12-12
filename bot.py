@@ -1,4 +1,5 @@
 import os
+import asyncio
 import discord
 from google import genai
 from google.genai import types
@@ -44,12 +45,18 @@ async def on_message(message):
         return
     if key not in chats or len(chats[key].get_history()) >= 40:
         chats[key] = ai.aio.chats.create(model=MODEL, config=config)
-    try:
-        async with message.channel.typing():
-            response = await chats[key].send_message(text)
-        answer = response.text or "대답을 만들지 못했어요."
-    except Exception as e:
-        print("오류:", e)
+    answer = None
+    for attempt in range(3):
+        try:
+            async with message.channel.typing():
+                response = await chats[key].send_message(text)
+            answer = response.text or "대답을 만들지 못했어요."
+            break
+        except Exception as e:
+            print("오류:", e)
+            chats[key] = ai.aio.chats.create(model=MODEL, config=config)
+            await asyncio.sleep(3)
+    if answer is None:
         answer = "지금은 대답하기 어려워요. 잠시 후 다시 해주세요."
     for i in range(0, len(answer), 1900):
         await message.reply(answer[i:i + 1900])
