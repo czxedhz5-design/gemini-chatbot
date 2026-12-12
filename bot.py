@@ -18,10 +18,24 @@ intents = discord.Intents.default()
 intents.message_content = True
 bot = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
 
+announced = False
+
 
 @bot.event
 async def on_ready():
+    global announced
     print(f"{bot.user} 로그인 완료")
+    if announced:
+        return
+    announced = True
+    for guild in bot.guilds:
+        channel = discord.utils.get(guild.text_channels, name="일반")
+        if channel is not None:
+            try:
+                await channel.send("업데이트가 있어 업데이트를 시작합니다")
+            except Exception as e:
+                print("공지 오류:", e)
+            break
 
 
 @bot.event
