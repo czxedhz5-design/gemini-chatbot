@@ -1,5 +1,7 @@
 import os
 import asyncio
+import tempfile
+import os as _os
 import discord
 from google import genai
 from google.genai import types
@@ -49,6 +51,10 @@ async def on_message(message):
     for mention in (f"<@{bot.user.id}>", f"<@!{bot.user.id}>"):
         text = text.replace(mention, "")
     text = text.strip()
+    tts_mode = False
+    if text[:3].upper() == "TTS":
+        tts_mode = True
+        text = text[3:].strip(" :")
     key = message.channel.id
     if text == "초기화":
         chats.pop(key, None)
@@ -74,6 +80,35 @@ async def on_message(message):
         answer = "지금은 대답하기 어려워요. 잠시 후 다시 해주세요."
     for i in range(0, len(answer), 1900):
         await message.reply(answer[i:i + 1900])
+    if tts_mode:
+        await speak_in_voice(message, answer)
+
+
+async def speak_in_voice(message, text):
+    if message.author.voice is None or message.author.voice.channel is None:
+        await message.reply("음성 채널에 먼저 들어가줘.")
+        return
+    channel = message.author.voice.channel
+    try:
+        from gtts import gTTS
+        fd, path = tempfile.mkstemp(suffix=".mp3")
+        _os.close(fd)
+        await asyncio.to_thread(lambda: gTTS(text[:300], lang="ko").save(path))
+        vc = message.guild.voice_client
+        if vc is None:
+            vc = await channel.connect()
+        elif vc.channel != channel:
+            await vc.move_to(channel)
+        if vc.is_playing():
+            vc.stop()
+        vc.play(discord.FFmpegPCMAudio(path))
+        while vc.is_playing():
+            await asyncio.sleep(1)
+        await vc.disconnect()
+        _os.unlink(path)
+    except Exception as e:
+        print("TTS 오류:", e)
+        await message.reply("음성으로 읽어주지 못했어.")
 
 
 bot.run(DISCORD_TOKEN)
