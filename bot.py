@@ -8,6 +8,7 @@ import discord
 from google import genai
 from google.genai import types
 
+# 아래 따옴표 안에 본인 값을 넣으세요. 남에게 보여주면 안 됩니다.
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "여기에_디스코드_토큰")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "여기에_제미나이_키")
 MODEL = "gemini-3.8-flash"
@@ -16,13 +17,16 @@ ai = genai.Client(api_key=GEMINI_API_KEY)
 config = types.GenerateContentConfig(
     system_instruction="너는 디스코드의 친근한 채팅봇이야. 한국어로 짧게 대답하고, 표와 이모지는 쓰지 마."
 )
-chats = {}
+chats = {}  # 채널마다 대화 내용을 따로 기억
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = True
 bot = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
 
+
 announced = False
+
 
 @bot.event
 async def on_ready():
@@ -40,13 +44,16 @@ async def on_ready():
                 print("공지 오류:", e)
             break
 
+
 @bot.event
 async def on_message(message):
     if message.author.bot:
         return
+    # 개인 메시지이거나 봇을 멘션했을 때만 대답
     is_dm = message.guild is None
     if not is_dm and bot.user not in message.mentions:
         return
+
     text = message.content
     for mention in (f"<@{bot.user.id}>", f"<@!{bot.user.id}>"):
         text = text.replace(mention, "")
@@ -56,6 +63,7 @@ async def on_message(message):
         tts_mode = True
         text = text[3:].strip(" :")
     key = message.channel.id
+
     if text == "초기화":
         chats.pop(key, None)
         await message.reply("대화 기억을 지웠어요.")
@@ -66,8 +74,10 @@ async def on_message(message):
     if any(w in text for w in ("노래", "틀어", "재생해", "음악")) or text in ("정지", "그만"):
         await music_command(message, text)
         return
+
     if key not in chats or len(chats[key].get_history()) >= 40:
         chats[key] = ai.aio.chats.create(model=MODEL, config=config)
+
     answer = None
     for attempt in range(3):
         try:
@@ -81,10 +91,13 @@ async def on_message(message):
             await asyncio.sleep(3)
     if answer is None:
         answer = "지금은 대답하기 어려워요. 잠시 후 다시 해주세요."
+
+    # 디스코드는 한 번에 2000자까지만 보낼 수 있음
     for i in range(0, len(answer), 1900):
         await message.reply(answer[i:i + 1900])
     if tts_mode:
         await speak_in_voice(message, answer)
+
 
 async def speak_in_voice(message, text):
     if message.author.voice is None or message.author.voice.channel is None:
@@ -112,6 +125,7 @@ async def speak_in_voice(message, text):
         print("TTS 오류:", e)
         await message.reply("음성으로 읽어주지 못했어.")
 
+
 music_lock = asyncio.Lock()
 music_dir = tempfile.mkdtemp()
 
@@ -124,15 +138,19 @@ def download_song(query):
         "format": "bestaudio/best",
         "outtmpl": os.path.join(music_dir, "%(id)s.%(ext)s"),
         "noplaylist": True, "quiet": True,
-        "match_filter": yt_dlp.utils.match_filter_func("duration <= 900"),
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}],
     }
+    with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
+        found = ydl.extract_info(f"ytsearch5:{query}", download=False)["entries"]
+    songs = [e for e in found if e.get("duration") and e["duration"] <= 900]
+    if not songs:
+        raise RuntimeError("검색 결과에 15분 이하 곡이 없음")
     with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(f"ytsearch1:{query}", download=True)
+        ydl.download([songs[0]["url"]])
     files = glob.glob(os.path.join(music_dir, "*.mp3"))
     if not files:
-        raise RuntimeError("재생할 노래를 찾지 못함")
-    return files[0], info["entries"][0]["title"]
+        raise RuntimeError("mp3 파일이 만들어지지 않음")
+    return files[0], songs[0]["title"]
 
 async def music_command(message, text):
     if text in ("정지", "그만"):
@@ -144,6 +162,7 @@ async def music_command(message, text):
     if message.guild is None or message.author.voice is None or message.author.voice.channel is None:
         await message.reply("음성 채널에 먼저 들어가줘.")
         return
+    # 제미나이가 노래 검색어를 뽑음
     query = text
     try:
         cfg = types.GenerateContentConfig(
@@ -178,6 +197,6 @@ async def music_command(message, text):
             await vc.disconnect()
     except Exception as e:
         print("음악 오류:", e)
-        await message.reply("재생하지 못했어요. 다른 노래로 해주세요.")
+        await message.reply(f"재생하지 못했어요. 오류: {str(e)[:300]}")
 
 bot.run(DISCORD_TOKEN)
