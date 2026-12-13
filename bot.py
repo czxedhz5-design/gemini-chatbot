@@ -134,23 +134,40 @@ def download_song(query):
     for old in glob.glob(os.path.join(music_dir, "*")):
         try: os.remove(old)
         except OSError: pass
-    options = {
+    base = {
         "format": "bestaudio/best",
         "outtmpl": os.path.join(music_dir, "%(id)s.%(ext)s"),
         "noplaylist": True, "quiet": True,
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}],
     }
-    with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
-        found = ydl.extract_info(f"ytsearch5:{query}", download=False)["entries"]
-    songs = [e for e in found if e.get("duration") and e["duration"] <= 900]
-    if not songs:
-        raise RuntimeError("검색 결과에 15분 이하 곡이 없음")
-    with yt_dlp.YoutubeDL(options) as ydl:
-        ydl.download([songs[0]["url"]])
-    files = glob.glob(os.path.join(music_dir, "*.mp3"))
-    if not files:
-        raise RuntimeError("mp3 파일이 만들어지지 않음")
-    return files[0], songs[0]["title"]
+    errors = []
+    # 유튜브: 여러 방식으로 시도 (로그인 확인 우회용)
+    for client in ("android", "web", "ios", "tv", "mweb"):
+        try:
+            opts = dict(base, extractor_args={"youtube": {"player_client": [client]}})
+            with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True, "extractor_args": opts["extractor_args"]}) as ydl:
+                found = ydl.extract_info(f"ytsearch5:{query}", download=False)["entries"]
+            songs = [e for e in found if e.get("duration") and e["duration"] <= 900]
+            if not songs:
+                continue
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([songs[0]["url"]])
+            files = glob.glob(os.path.join(music_dir, "*.mp3"))
+            if files:
+                return files[0], songs[0]["title"]
+        except Exception as e:
+            errors.append(str(e)[:120])
+    # 사운드클라우드에서 찾기
+    try:
+        with yt_dlp.YoutubeDL(base) as ydl:
+            info = ydl.extract_info(f"scsearch1:{query}", download=True)
+        files = glob.glob(os.path.join(music_dir, "*.mp3"))
+        if files:
+            entry = info["entries"][0] if info.get("entries") else info
+            return files[0], entry.get("title", query)
+    except Exception as e:
+        errors.append(str(e)[:120])
+    raise RuntimeError("노래를 찾지 못했어요. " + " / ".join(errors[-2:]))
 
 async def music_command(message, text):
     if text in ("정지", "그만"):
