@@ -1,5 +1,7 @@
 import os
 import asyncio
+import glob
+import json
 import tempfile
 import os as _os
 import discord
@@ -22,7 +24,6 @@ bot = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.n
 
 announced = False
 
-
 @bot.event
 async def on_ready():
     global announced
@@ -38,7 +39,6 @@ async def on_ready():
             except Exception as e:
                 print("공지 오류:", e)
             break
-
 
 @bot.event
 async def on_message(message):
@@ -63,6 +63,9 @@ async def on_message(message):
     if not text:
         await message.reply("네, 말씀하세요.")
         return
+    if any(w in text for w in ("노래", "틀어", "재생해", "음악")) or text in ("정지", "그만"):
+        await music_command(message, text)
+        return
     if key not in chats or len(chats[key].get_history()) >= 40:
         chats[key] = ai.aio.chats.create(model=MODEL, config=config)
     answer = None
@@ -82,7 +85,6 @@ async def on_message(message):
         await message.reply(answer[i:i + 1900])
     if tts_mode:
         await speak_in_voice(message, answer)
-
 
 async def speak_in_voice(message, text):
     if message.author.voice is None or message.author.voice.channel is None:
@@ -110,5 +112,72 @@ async def speak_in_voice(message, text):
         print("TTS 오류:", e)
         await message.reply("음성으로 읽어주지 못했어.")
 
+music_lock = asyncio.Lock()
+music_dir = tempfile.mkdtemp()
+
+def download_song(query):
+    import yt_dlp
+    for old in glob.glob(os.path.join(music_dir, "*")):
+        try: os.remove(old)
+        except OSError: pass
+    options = {
+        "format": "bestaudio/best",
+        "outtmpl": os.path.join(music_dir, "%(id)s.%(ext)s"),
+        "noplaylist": True, "quiet": True,
+        "match_filter": yt_dlp.utils.match_filter_func("duration <= 900"),
+        "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}],
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(f"ytsearch1:{query}", download=True)
+    files = glob.glob(os.path.join(music_dir, "*.mp3"))
+    if not files:
+        raise RuntimeError("재생할 노래를 찾지 못함")
+    return files[0], info["entries"][0]["title"]
+
+async def music_command(message, text):
+    if text in ("정지", "그만"):
+        vc = message.guild.voice_client if message.guild else None
+        if vc:
+            vc.stop(); await vc.disconnect()
+        await message.reply("노래를 멈췄어요.")
+        return
+    if message.guild is None or message.author.voice is None or message.author.voice.channel is None:
+        await message.reply("음성 채널에 먼저 들어가줘.")
+        return
+    query = text
+    try:
+        cfg = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            system_instruction='반드시 JSON 하나로만 답한다. 형식: {"action":"play" 또는 "stop" 또는 "chat","query":"","reply":""}. 노래를 틀어 달라면 play, query에 유튜브 검색어. 그만이면 stop. 그 밖에는 chat, reply에 짧은 대답.',
+        )
+        resp = await ai.aio.models.generate_content(model=MODEL, contents=text, config=cfg)
+        data = json.loads(resp.text)
+        if data.get("action") == "stop":
+            await music_command(message, "정지"); return
+        if data.get("action") == "chat":
+            await message.reply(data.get("reply") or "다시 말해 주세요."); return
+        query = data.get("query") or text
+    except Exception as e:
+        print("음악 판단 오류:", e)
+    await message.reply("노래를 찾고 있어요.")
+    try:
+        async with music_lock:
+            path, title = await asyncio.to_thread(download_song, query)
+            channel = message.author.voice.channel
+            vc = message.guild.voice_client
+            if vc is None:
+                vc = await channel.connect()
+            elif vc.channel != channel:
+                await vc.move_to(channel)
+            if vc.is_playing():
+                vc.stop()
+            vc.play(discord.FFmpegPCMAudio(path))
+            await message.reply(f"재생할게요: {title}")
+            while vc.is_playing():
+                await asyncio.sleep(1)
+            await vc.disconnect()
+    except Exception as e:
+        print("음악 오류:", e)
+        await message.reply("재생하지 못했어요. 다른 노래로 해주세요.")
 
 bot.run(DISCORD_TOKEN)
