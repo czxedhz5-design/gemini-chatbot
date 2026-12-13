@@ -3,6 +3,7 @@ import asyncio
 import glob
 import json
 import tempfile
+import random
 import os as _os
 import discord
 from google import genai
@@ -70,6 +71,11 @@ async def on_message(message):
         return
     if not text:
         await message.reply("네, 말씀하세요.")
+        return
+    if text in ("주사위", "!주사위"):
+        me, cpu = random.randint(1, 6), random.randint(1, 6)
+        result = "당신이 이겼어요!" if me > cpu else "봇이 이겼어요!" if me < cpu else "비겼어요!"
+        await message.reply(f"{message.author.display_name}: {me}, 봇: {cpu}. {result}")
         return
     if any(w in text for w in ("노래", "틀어", "재생해", "음악")) or text in ("정지", "그만"):
         await music_command(message, text)
